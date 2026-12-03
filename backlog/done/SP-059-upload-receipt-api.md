@@ -3,6 +3,7 @@
 **Priority**: Medium
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-058
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 Add `POST /api/v1/receipts` so the mobile app can upload a receipt photo and get the outcome as JSON. The call waits until the extraction is finished (about a minute; the app simply waits). If the receipt would need a review (the web app would show its review page), the API does not save anything and tells the app to upload that receipt with the web version instead; reviewing from the phone is left for a later story.

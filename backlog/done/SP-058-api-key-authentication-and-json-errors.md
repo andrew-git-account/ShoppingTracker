@@ -3,6 +3,7 @@
 **Priority**: Medium
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-057
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 Routes under `/api/v1/` must accept an API key (`Authorization: Bearer <key>`) instead of a browser session, and always answer with JSON. Today every request without a web session is redirected to the HTML login page, which a mobile app cannot use. This story adds the key check, the JSON error format, and a small `GET /api/v1/me` endpoint the app can use to check that its stored key still works.

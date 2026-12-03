@@ -3,6 +3,7 @@
 **Priority**: Medium
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-056, DataSchema.md (API Keys)
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 Let the Android app log in once and receive a long-lived API key. The app asks for a login code by email (request-code), then sends the code (verify-code) and receives the key, which it stores on the phone and uses from then on. The server keeps only a hash of the key. This story creates the key storage and the two login endpoints; using the key to authenticate requests is SP-058.

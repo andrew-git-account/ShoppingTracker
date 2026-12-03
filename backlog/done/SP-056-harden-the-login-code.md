@@ -3,6 +3,7 @@
 **Priority**: High
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-015, BehaviorSpec.md#BS-016, BehaviorSpec.md#BS-017, BehaviorSpec.md#BS-055, DataSchema.md (Login Codes)
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 The one-time login code is stored inside the Flask session cookie, which is signed but not encrypted, so anyone who requests a code for an allowed email address can read the code from their own cookie without access to the inbox. The code is also only 5 digits from `random`, and nothing limits wrong guesses or code requests. Move the code to the server, make it harder to guess, and limit attempts and requests. This protects the web login now and gives the mobile login (SP-057) a safe base to reuse.

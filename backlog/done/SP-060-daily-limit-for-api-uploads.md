@@ -3,6 +3,7 @@
 **Priority**: Medium
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-059, DataSchema.md (API Upload Log)
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 Every receipt upload calls the paid Claude API. If an API key leaked, it could be used to run up the bill. Limit how many receipts a user can upload through the API in a day.

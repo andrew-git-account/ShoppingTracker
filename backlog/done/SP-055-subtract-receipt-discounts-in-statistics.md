@@ -3,6 +3,7 @@
 **Priority**: Medium
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-020
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 The Statistics page adds up each item's price per category, so a receipt-level discount (for example a 2-for-1 offer, where the receipt's `discount_amount` is the price of the free item) is never subtracted and the statistics show more spending than was actually paid. Subtract the discount from the category totals, but only for receipts where the discount really is missing from the item prices, so receipts whose item prices already include the savings are not reduced twice.

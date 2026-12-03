@@ -3,6 +3,7 @@
 **Priority**: Medium
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-060
+**Deployed**: ac7abd1 (2026-12-03)
 
 ## Description
 Add a web page where a user sees the phones that are logged in with an API key and can revoke a key, for example after losing a phone. Keys are created only by the app's login (SP-057), never on this page.
