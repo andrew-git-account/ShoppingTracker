@@ -119,7 +119,8 @@ class ReceiptService:
         self,
         file: FileStorage,
         user_email: str,
-        edit_before_save: bool = False
+        edit_before_save: bool = False,
+        allow_drafts: bool = True
     ) -> Tuple[Optional[Receipt], Optional[str], Optional[str]]:
         """
         Process an uploaded receipt image end-to-end.
@@ -138,11 +139,16 @@ class ReceiptService:
             user_email (str): Email of the logged-in user uploading this receipt (see SP-005)
             edit_before_save (bool): If True, always route to review instead of
                 saving immediately, even if the data is otherwise fine (see SP-023)
+            allow_drafts (bool): If False, a receipt that would need review is
+                NOT saved and no draft file is written - the caller just gets
+                the reason back. Used by the mobile API (SP-059), which cannot
+                show the review page. The web upload keeps the default (True).
 
         Returns:
             Tuple[Optional[Receipt], Optional[str], Optional[str]]:
-                (receipt, draft_id, review_reason). Exactly one of
-                receipt/draft_id is populated:
+                (receipt, draft_id, review_reason). Normally exactly one of
+                receipt/draft_id is populated (with allow_drafts=False and a
+                review needed, both are None and only review_reason is set):
                 - (receipt, None, None) - saved immediately, as today.
                 - (None, draft_id, review_reason) - written as a draft for
                   review instead. review_reason is one of:
@@ -168,9 +174,11 @@ class ReceiptService:
         # Step 2: Save file temporarily, then compress if over the API size limit
         temp_path = self._save_temp_file(file)
         print(f"Saved temporary file: {temp_path}")
-        _compress_to_limit(temp_path)
 
         try:
+            # Inside the try so the temp file is deleted even if compression fails.
+            _compress_to_limit(temp_path)
+
             # Step 3: Extract data using LLM
             llm_data, reconciled = self.llm_service.extract_receipt_data(temp_path, user_email)
 
@@ -189,6 +197,11 @@ class ReceiptService:
                 review_reason = 'checkbox'
             else:
                 review_reason = None
+
+            if review_reason and not allow_drafts:
+                # Nothing is saved and no draft is written (SP-059).
+                print(f"Receipt needs review (reason={review_reason}) but drafts are not allowed")
+                return None, None, review_reason
 
             if review_reason:
                 draft_id = self._save_draft(receipt)
@@ -367,6 +380,10 @@ class ReceiptService:
         return self.database.get_receipts_count(user_email)
 
     # Private helper methods
+
+    def is_allowed_file(self, filename: str) -> bool:
+        """Public wrapper so the API can check the file type before processing."""
+        return self._is_allowed_file(filename)
 
     def _is_allowed_file(self, filename: str) -> bool:
         """

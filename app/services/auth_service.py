@@ -3,21 +3,18 @@ Authentication service - handles OTP-based login logic.
 
 Flow:
 1. User submits email -> check against the allowed_users table (SQLite, see SP-036)
-2. If allowed, generate a 5-digit OTP, store it in session with expiry
-3. Send the OTP to the user's email address via SMTP
-4. User submits code -> compare with session value and check expiry
+2. If allowed, generate a 6-digit code and store a HASH of it on the server
+   (see SP-056 - never in the session cookie, which the user can read)
+3. Send the code to the user's email address via SMTP
+4. User submits code -> LoginCodeService checks hash, expiry and attempt limit
 """
 
-import random
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from ..database.sqlite_allowed_users_db import SqliteAllowedUsersDatabase
 from .email_service import EmailService, EmailDeliveryError
-
-
-# OTP is valid for 10 minutes (600 seconds)
-_OTP_TTL_SECONDS = 600
+from .login_code_service import LoginCodeService, TooManyCodesRequested
 
 
 class AuthService:
@@ -32,6 +29,8 @@ class AuthService:
         smtp_user     (str): SMTP login username (usually the sending email address).
         smtp_password (str): SMTP login password or app-password.
         smtp_from     (str): The "From" address shown in sent emails.
+        secret_key    (str): Key used to hash login codes (the app's SECRET_KEY).
+        clock (Callable): Time source for code expiry/limits; tests inject a fake.
     """
 
     def __init__(
@@ -42,8 +41,13 @@ class AuthService:
         smtp_user: str,
         smtp_password: str,
         smtp_from: str,
+        secret_key: str = '',
+        clock: Callable[[], float] = time.time,
     ):
         self._storage = SqliteAllowedUsersDatabase(allowed_users_path)
+        # Login codes live in the same SQLite file (SP-056). The service is
+        # independent of Flask so the mobile login (SP-057) can reuse it.
+        self.login_codes = LoginCodeService(allowed_users_path, secret_key, clock)
         self._smtp_host = smtp_host
         self._smtp_port = smtp_port
         self._smtp_user = smtp_user
@@ -199,15 +203,15 @@ class AuthService:
             return False, 'User not found.'
         return self.set_blocked(email, not target['is_blocked'])
 
-    def generate_otp(self) -> str:
+    def create_login_code(self, email: str) -> str:
         """
-        Generate a random 5-digit OTP code.
+        Create a new 6-digit login code for the email (replacing any previous
+        one) and return it so it can be emailed.
 
-        Returns:
-            str: Zero-padded 5-digit string, e.g. "04821"
+        Raises:
+            TooManyCodesRequested: 3 codes were already requested in 15 minutes.
         """
-        # random.randint(0, 99999) gives 0-99999; zfill pads with leading zeros
-        return str(random.randint(0, 99999)).zfill(5)
+        return self.login_codes.create_code(email)
 
     def send_otp_email(self, email: str, otp: str) -> None:
         """
@@ -215,7 +219,7 @@ class AuthService:
 
         Args:
             email (str): Recipient email address.
-            otp   (str): The 5-digit code to send.
+            otp   (str): The 6-digit code to send.
 
         Raises:
             EmailDeliveryError: If the SMTP connection or send fails for any reason.
@@ -227,47 +231,12 @@ class AuthService:
         )
         self._email_service.send([email], "Your ShoppingTracker login code", body)
 
-    def verify_otp(self, session: dict, submitted_code: str) -> bool:
+    def verify_login_code(self, email: str, submitted_code: str) -> bool:
         """
-        Verify the submitted OTP code against the value stored in the session.
-
-        Args:
-            session        (dict): Flask session object.
-            submitted_code (str): Code entered by the user.
-
-        Returns:
-            bool: True if code matches and has not expired.
+        Check the code the user typed. True only for a correct, unexpired,
+        unused code with attempts left; a correct code is consumed.
         """
-        stored_code = session.get('otp_code')
-        expires_at = session.get('otp_expires')
-
-        if not stored_code or not expires_at:
-            return False
-
-        # Check expiry first
-        if time.time() > expires_at:
-            return False
-
-        return submitted_code.strip() == stored_code
-
-    def store_otp_in_session(self, session: dict, email: str, otp: str) -> None:
-        """
-        Save the OTP and its expiry timestamp into the Flask session.
-
-        Args:
-            session (dict): Flask session object.
-            email   (str):  The email address being authenticated.
-            otp     (str):  The generated OTP code.
-        """
-        session['otp_code'] = otp
-        session['otp_email'] = email.strip().lower()
-        session['otp_expires'] = time.time() + _OTP_TTL_SECONDS
-
-    def clear_otp_from_session(self, session: dict) -> None:
-        """Remove OTP data from session after successful login or logout."""
-        session.pop('otp_code', None)
-        session.pop('otp_email', None)
-        session.pop('otp_expires', None)
+        return self.login_codes.verify_code(email, submitted_code)
 
     def _load_allowed_users(self) -> list:
         """

@@ -20,22 +20,22 @@ from unittest.mock import patch
 # Helper
 # ---------------------------------------------------------------------------
 
-def _inject_valid_otp(client, app):
+def _inject_valid_otp(client, app, email='allowed@example.com'):
     """
-    Shortcut: set a valid OTP directly in the session so tests can skip
-    the email-entry step and focus on the code-verification step.
+    Shortcut: create a real login code on the server (SP-056) and put only
+    the email in the session, so tests can skip the email-entry step and
+    focus on the code-verification step. Returns the plain code to submit.
     """
-    import time
+    code = app.auth_service.create_login_code(email)
     with client.session_transaction() as sess:
-        sess['otp_code'] = '11111'
-        sess['otp_email'] = 'allowed@example.com'
-        sess['otp_expires'] = time.time() + 600  # 10 minutes from now
+        sess['otp_email'] = email
+    return code
 
 
 def _login(client, app):
     """Fully authenticate the test client."""
-    _inject_valid_otp(client, app)
-    client.post('/verify', data={'code': '11111'}, follow_redirects=False)
+    code = _inject_valid_otp(client, app)
+    client.post('/verify', data={'code': code}, follow_redirects=False)
 
 
 # ---------------------------------------------------------------------------
@@ -105,13 +105,14 @@ def test_allowed_email_redirects_to_verify(client, app):
     assert '/verify' in response.headers['Location']
 
 
-def test_allowed_email_stores_otp_in_session(client, app):
+def test_allowed_email_stores_only_email_in_session(client, app):
+    """SP-056: the session holds the email being verified, never the code."""
     with patch.object(app.auth_service, 'send_otp_email'):
         client.post('/login', data={'email': 'allowed@example.com'})
     with client.session_transaction() as sess:
-        assert sess.get('otp_code') is not None
-        assert len(sess['otp_code']) == 5
-        assert sess['otp_code'].isdigit()
+        assert sess.get('otp_email') == 'allowed@example.com'
+        assert 'otp_code' not in sess
+        assert 'otp_expires' not in sess
 
 
 # ---------------------------------------------------------------------------
@@ -119,35 +120,31 @@ def test_allowed_email_stores_otp_in_session(client, app):
 # ---------------------------------------------------------------------------
 
 def test_correct_code_redirects_to_index(client, app):
-    _inject_valid_otp(client, app)
-    response = client.post('/verify', data={'code': '11111'})
+    code = _inject_valid_otp(client, app)
+    response = client.post('/verify', data={'code': code})
     assert response.status_code == 302
     assert response.headers['Location'].endswith('/')
 
 
 def test_correct_code_sets_logged_in_session(client, app):
-    _inject_valid_otp(client, app)
-    client.post('/verify', data={'code': '11111'})
+    code = _inject_valid_otp(client, app)
+    client.post('/verify', data={'code': code})
     with client.session_transaction() as sess:
         assert sess.get('logged_in') is True
 
 
 def test_admin_login_sets_is_admin_in_session(client, app):
     """SP-020: logging in as an admin-flagged email sets session['is_admin']."""
-    import time
-    with client.session_transaction() as sess:
-        sess['otp_code'] = '11111'
-        sess['otp_email'] = 'admin@example.com'
-        sess['otp_expires'] = time.time() + 600
-    client.post('/verify', data={'code': '11111'})
+    code = _inject_valid_otp(client, app, email='admin@example.com')
+    client.post('/verify', data={'code': code})
     with client.session_transaction() as sess:
         assert sess.get('is_admin') is True
 
 
 def test_non_admin_login_does_not_set_is_admin(client, app):
     """SP-020: logging in as a non-admin email leaves session['is_admin'] falsy."""
-    _inject_valid_otp(client, app)
-    client.post('/verify', data={'code': '11111'})
+    code = _inject_valid_otp(client, app)
+    client.post('/verify', data={'code': code})
     with client.session_transaction() as sess:
         assert not sess.get('is_admin')
 

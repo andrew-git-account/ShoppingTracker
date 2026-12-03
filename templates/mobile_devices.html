@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}Mobile devices - Shopping Tracker{% endblock %}
+
+{% block content %}
+<div class="statistics-page">
+    <h2>Mobile devices</h2>
+    <p>Phones logged in to your account through the mobile app. Revoke a device
+       (for example after losing a phone) and it can no longer use the app.
+       To add a device, log in from the app itself.</p>
+
+    {% if keys %}
+        <div class="stats-panel">
+            {% for key in keys %}
+                <div class="summary-row">
+                    <span>
+                        <strong>{{ key.device_name }}</strong>
+                        <code>{{ key.key_prefix }}...</code><br>
+                        Added {{ key.created }} &middot;
+                        Last used {{ key.last_used or 'never' }} &middot;
+                        {% if key.is_revoked %}Revoked on {{ key.revoked }}{% else %}Active{% endif %}
+                    </span>
+                    {% if not key.is_revoked %}
+                        <span class="user-actions">
+                            {# Same inline confirm the other delete buttons use (no separate JS file). #}
+                            <form method="POST" action="{{ url_for('revoke_mobile_device', key_id=key.id) }}"
+                                  onsubmit="return confirm('Revoke access for this device?')">
+                                <button type="submit" class="btn btn-secondary">Revoke</button>
+                            </form>
+                        </span>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <div class="empty-icon">📱</div>
+            <p>No mobile devices are logged in yet.</p>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -58,6 +58,11 @@
                 </li>
                 {% endif %}
                 <li>
+                    <a href="{{ url_for('mobile_devices') }}" class="{% if request.endpoint in ['mobile_devices', 'revoke_mobile_device'] %}active{% endif %}">
+                        Mobile devices
+                    </a>
+                </li>
+                <li>
                     <a href="{{ url_for('feedback', from=request.endpoint) }}" class="{% if request.endpoint == 'feedback' %}active{% endif %}">
                         ✉️ Contact
                     </a>

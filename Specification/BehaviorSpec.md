@@ -183,14 +183,14 @@ or referenced in automated tests.
 
 ---
 
-## BS-015: Login — Allowed Email Triggers OTP
+## BS-015: Login — Allowed Email Triggers a Login Code
 
 **Scenario:** A user enters an allowed email address.
 
 **Given:** The user is on the login page (`/login`).
 **When:** They submit an email address that is on the allowed users list.
 **Then:**
-- A 5-digit OTP code is generated and written to `server.log`.
+- A 6-digit login code is generated and emailed to the user. Only a keyed hash of it is stored, on the server; the session cookie holds just the email being verified, never the code (SP-056).
 - A flash message confirms that a code has been sent.
 - The user is redirected to the code-entry page (`/verify`).
 
@@ -201,9 +201,10 @@ or referenced in automated tests.
 **Scenario:** A user enters the correct OTP code on the verify page.
 
 **Given:** The user is on `/verify` after requesting a code.
-**When:** They enter the correct 5-digit code within 10 minutes.
+**When:** They enter the correct 6-digit code within 10 minutes.
 **Then:**
 - Their session is marked as authenticated.
+- The code is used up: it cannot be used a second time.
 - They are redirected to the Upload page.
 - All protected pages are now accessible.
 
@@ -214,9 +215,9 @@ or referenced in automated tests.
 **Scenario:** A user enters an incorrect OTP code.
 
 **Given:** The user is on `/verify` after requesting a code.
-**When:** They enter a code that does not match the generated OTP.
+**When:** They enter a code that does not match, or one that has expired, was already used, or ran out of attempts.
 **Then:**
-- An error message is shown: "Invalid code, please try again".
+- The same error message is shown for wrong, expired and used-up codes: "Invalid code, please try again".
 - The user stays on the verify page.
 - Their session is not marked as authenticated.
 
@@ -758,3 +759,87 @@ or referenced in automated tests.
 - For a `piece` item whose amount was the default 1, the amount becomes the quantity (3 x 1.50 becomes 3 piece, total 4.50). For other items the amount is left as it was.
 - The receipt's sum of item totals and each item's price per unit are the same as before the change.
 - Older receipts are converted when they are loaded, and permanently by the one-time `migrate_collapse_item_quantity.py` script.
+
+---
+
+## BS-055: Login Code Attempt and Request Limits
+
+**Scenario:** Someone tries to guess a login code, or keeps requesting codes for an email address.
+
+**Given:** A login code has been requested for an allowed email address.
+**When:** Wrong codes are submitted, or more codes are requested for the same email.
+**Then:**
+- After 5 wrong attempts the code is invalidated: further attempts fail even with the correct code, until a new code is requested. The user sees "Invalid code, please try again".
+- Requesting a new code replaces the previous one and resets the attempt count.
+- At most 3 codes can be requested for the same email within 15 minutes. A 4th request shows "Too many codes requested. Please try again later.", no email is sent, and the previous code stays valid.
+
+---
+
+## BS-056: Log In from the Mobile App
+
+**Scenario:** A user signs in on the Android app and receives a long-lived API key.
+
+**Given:** The email address is on the allowed users list and not blocked.
+**When:** The app requests a login code for the email, then sends the code with a device name.
+**Then:**
+- The code is emailed exactly as for the web login (same limits: 3 codes per 15 minutes, 5 wrong attempts per code). The request answers the same for allowed, unknown and blocked addresses, so it does not reveal which emails exist.
+- A correct code returns an API key (`st_...`) once. The server stores only its hash, the owner, a short display prefix and the device name; the key is never stored or logged.
+- A wrong, expired or used-up code is refused with `invalid_code`.
+- A user can have at most 10 active keys; the 11th login is refused with `too_many_keys`.
+- Both endpoints always answer JSON and never redirect to the web login page.
+
+---
+
+## BS-057: Authenticate Mobile API Requests with an API Key
+
+**Scenario:** The mobile app calls the API with the key it received at login.
+
+**Given:** The app holds an API key (BS-056).
+**When:** It sends a request to an `/api/v1/` endpoint with `Authorization: Bearer <key>`.
+**Then:**
+- A valid key identifies its owner as the request's user, and the key's last-used time is updated.
+- A missing or malformed header gives `401 missing_api_key`; an unknown or revoked key gives `401 invalid_api_key`. Both carry `WWW-Authenticate: Bearer` and never redirect.
+- If the owner is blocked or no longer allowed, the answer is `403 account_blocked`; the key is not revoked and works again after the user is unblocked.
+- A browser session cookie alone does not authenticate API calls, and an API key does not open web pages (they redirect to `/login`).
+- Any error Flask handles itself under `/api/` (unknown route, wrong method, body too large) answers JSON (`not_found`, `method_not_allowed`, `file_too_large`); pages outside `/api/` keep their HTML behaviour.
+
+---
+
+## BS-058: Upload a Receipt from the Mobile App
+
+**Scenario:** A user photographs a receipt in the Android app and uploads it.
+
+**Given:** The app holds a valid API key (BS-056).
+**When:** It sends the photo to `POST /api/v1/receipts` and waits for the answer.
+**Then:**
+- If the receipt is extracted and saved, the answer is `201` with the receipt's id, store, date, currency, total and item count. The receipt belongs to the key's owner, is processed exactly like a web upload, and appears in the web History page.
+- If the receipt would need a review in the web app (invalid data, or totals that do not reconcile after the automatic retry), nothing is saved and no draft is created; the answer is `422 needs_review` telling the user to upload it with the web version.
+- No file, an unsupported file type, a file over 15 MB, or a failure while calling the LLM give `400 no_file`, `415 unsupported_file_type`, `413 file_too_large` and `502 extraction_failed`. In every case the photo is deleted from the server.
+- The LLM usage log records the key's owner as the user.
+
+---
+
+## BS-059: Daily Limit for Mobile Uploads
+
+**Scenario:** A user (or a leaked API key) uploads many receipts through the mobile API.
+
+**Given:** A user has already made 30 uploads through the API in the last 24 hours, with any of their keys.
+**When:** They upload another receipt through the API.
+**Then:**
+- The answer is `429 daily_limit_reached` with a `Retry-After` header and `retry_after_seconds` (the time until the oldest counted upload leaves the 24 hours). The photo is not sent to the LLM.
+- Uploads that fail validation first (no file, wrong type, too large, bad key) do not count. The web upload is not limited. The limit is configurable with `API_MAX_UPLOADS_PER_DAY` (default 30).
+
+---
+
+## BS-060: Manage Mobile Devices
+
+**Scenario:** A user checks which phones are logged in to their account and revokes one (for example after losing a phone).
+
+**Given:** The user is logged in to the web app.
+**When:** They open "Mobile devices" in the navigation bar and press Revoke on a device, then confirm.
+**Then:**
+- The page lists only their own keys, newest first: device name, the key's short display prefix (never the full key), creation date, last-used date (or "never") and the status "Active" or "Revoked on <date>". With no keys, a short note is shown. Admins see only their own keys too.
+- Revoking sets the key's revoked time and returns to the list with a confirmation message. The API then refuses that key with `401 invalid_api_key`.
+- Revoking an already revoked key changes nothing and shows no error. Another user's key, or an unknown id, behaves as "not found" and changes nothing.
+- Keys are created only by the mobile app's login (BS-056), never on this page. Visitors who are not logged in are redirected to `/login`.
+

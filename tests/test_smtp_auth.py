@@ -15,17 +15,6 @@ import pytest
 
 
 # ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _inject_valid_otp(client):
-    with client.session_transaction() as sess:
-        sess['otp_code'] = '55555'
-        sess['otp_email'] = 'allowed@example.com'
-        sess['otp_expires'] = time.time() + 600
-
-
-# ---------------------------------------------------------------------------
 # AC: log_otp mock removed
 # ---------------------------------------------------------------------------
 
@@ -77,7 +66,7 @@ def test_allowed_email_calls_send_otp_email(client, app):
         call_args = mock_send.call_args
         assert call_args[0][0] == 'allowed@example.com'  # first positional arg is the email
         otp_sent = call_args[0][1]
-        assert len(otp_sent) == 5 and otp_sent.isdigit()
+        assert len(otp_sent) == 6 and otp_sent.isdigit()
 
 
 # ---------------------------------------------------------------------------

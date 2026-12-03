@@ -23,8 +23,9 @@ from .database import (
     SqliteDatabase, SqliteUsageLogDatabase, SqliteTransactionDatabase, SqliteCategoryDatabase,
     SqliteFeedbackDatabase
 )
+from .services.api_upload_limiter import ApiUploadLimiter, max_uploads_from_env
 from .services import (
-    LLMService, ReceiptService, AuthService, TransactionService, StatementService, TransactionMatcher,
+    LLMService, ReceiptService, AuthService, ApiKeyService, TransactionService, StatementService, TransactionMatcher,
     LinkStagingService, EmailService, FeedbackService, CategoryService
 )
 
@@ -185,6 +186,7 @@ def create_app() -> Flask:
         smtp_user=os.getenv('SMTP_USER', ''),
         smtp_password=os.getenv('SMTP_PASSWORD', ''),
         smtp_from=os.getenv('SMTP_FROM', ''),
+        secret_key=app.config['SECRET_KEY'],
     )
     print(f"[OK] Auth service initialized: {database_path}")
 
@@ -216,6 +218,8 @@ def create_app() -> Flask:
     app.receipt_service = receipt_service
     app.database = database
     app.auth_service = auth_service
+    app.api_key_service = ApiKeyService(database_path)
+    app.api_upload_limiter = ApiUploadLimiter(database_path, max_uploads_from_env())
     app.usage_log_db = usage_log_db
     app.transaction_service = transaction_service
     app.statement_service = statement_service
@@ -229,6 +233,8 @@ def create_app() -> Flask:
     # ===================================
     from . import routes
     routes.register_routes(app)
+    from .api import register_api_routes
+    register_api_routes(app)
     print(f"[OK] Routes registered")
 
     return app

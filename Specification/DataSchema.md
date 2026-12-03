@@ -174,6 +174,69 @@ CREATE TABLE allowed_users (
 
 ---
 
+## Login Codes (SQLite, `data/shopping_tracker.db`)
+
+One-time login codes (SP-056), owned by `LoginCodeService`. Kept on the server so the code is never placed in the (readable) session cookie.
+
+```sql
+CREATE TABLE login_codes (
+    email TEXT PRIMARY KEY COLLATE NOCASE,   -- at most one live code per email
+    code_hash TEXT NOT NULL,                 -- HMAC-SHA256(SECRET_KEY, "email:code"), hex
+    expires_at REAL NOT NULL,                -- unix time; created_at + 10 minutes
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE login_code_requests (           -- history for the 3-per-15-minutes limit
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL COLLATE NOCASE,
+    requested_at REAL NOT NULL
+);
+```
+
+The plain code is never stored. A new code replaces the row in `login_codes`; a correct code deletes it (single use); 5 failed attempts make the code unusable. `login_code_requests` rows older than a day are pruned whenever a code is created.
+
+---
+
+## API Keys (SQLite, `data/shopping_tracker.db`)
+
+Long-lived keys for the mobile app (SP-057), owned by `ApiKeyService`.
+
+```sql
+CREATE TABLE api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_email TEXT NOT NULL COLLATE NOCASE,
+    key_hash TEXT NOT NULL UNIQUE,   -- SHA-256 (hex) of the key; the key itself is never stored
+    key_prefix TEXT NOT NULL,        -- first 8 characters of the key, for display
+    device_name TEXT NOT NULL,       -- 1-60 characters, given by the app at login
+    created_at REAL NOT NULL,        -- unix time
+    last_used_at REAL,               -- NULL until first used
+    revoked_at REAL                  -- NULL while active
+);
+```
+
+Keys look like `st_` + 32 random bytes as URL-safe text. A user may have at most 10 keys with `revoked_at IS NULL`.
+
+---
+
+## API Upload Log (SQLite, `data/shopping_tracker.db`)
+
+One row per `POST /api/v1/receipts` call that reached the extraction (SP-060), used to enforce the daily limit.
+
+```sql
+CREATE TABLE api_upload_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_email TEXT NOT NULL COLLATE NOCASE,
+    key_id INTEGER NOT NULL,
+    created_at REAL NOT NULL          -- unix time
+);
+CREATE INDEX idx_api_upload_log_owner_time ON api_upload_log (owner_email, created_at);
+```
+
+Counted per `owner_email` over the last 24 hours (not per key). Rows older than 24 hours are deleted whenever a new call is recorded.
+
+---
+
 ## LLM Response Contract
 
 The LLM extraction prompt expects a JSON response in this shape:

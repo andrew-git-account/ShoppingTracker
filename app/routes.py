@@ -13,11 +13,13 @@ the actual work to services.
 
 from collections import defaultdict
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session
+from datetime import datetime, timezone
+from flask import Flask, abort, render_template, request, redirect, url_for, flash, session
 from werkzeug.exceptions import RequestEntityTooLarge
 from .models import Receipt, ReceiptItem, Transaction
 from .releases import current_version, load_releases
-from .services import EmailDeliveryError
+from .api import is_api_request, api_http_error
+from .services import EmailDeliveryError, TooManyCodesRequested
 
 
 # Curated set of common ISO 4217 currency codes offered on the receipt edit
@@ -430,6 +432,11 @@ def register_routes(app: Flask):
         if request.endpoint in _PUBLIC_ENDPOINTS:
             return  # Allow through without checking
 
+        # The mobile API (/api/...) has its own authentication and always
+        # answers JSON, never a redirect to the HTML login page (SP-057/058).
+        if request.path.startswith('/api/'):
+            return
+
         if not session.get('logged_in') or not session.get('user_email'):
             return redirect(url_for('login'))
 
@@ -492,9 +499,14 @@ def register_routes(app: Flask):
             flash('Email address not authorised', 'error')
             return render_template('login.html')
 
-        # Generate OTP and store in session
-        otp = app.auth_service.generate_otp()
-        app.auth_service.store_otp_in_session(session, email, otp)
+        # Create the code on the server (only a hash is stored - SP-056). The
+        # session keeps just the email being verified, never the code.
+        try:
+            otp = app.auth_service.create_login_code(email)
+        except TooManyCodesRequested:
+            flash('Too many codes requested. Please try again later.', 'error')
+            return render_template('login.html')
+        session['otp_email'] = email.strip().lower()
 
         # Send OTP by email; show a friendly error if SMTP fails
         try:
@@ -530,19 +542,20 @@ def register_routes(app: Flask):
             flash('Please enter the code.', 'error')
             return render_template('verify.html', email=session.get('otp_email'))
 
-        if not app.auth_service.verify_otp(session, code):
+        if not app.auth_service.verify_login_code(session.get('otp_email'), code):
             flash('Invalid code, please try again', 'error')
             return render_template('verify.html', email=session.get('otp_email'))
 
-        # Code is correct — mark the session as authenticated and tidy up OTP data.
-        # user_email must be captured before clear_otp_from_session pops otp_email,
+        # Code is correct (and now used up on the server) - mark the session as
+        # authenticated and drop the pending email.
+        # user_email must be captured before otp_email is popped,
         # since it's how every route scopes receipts to their owner (see SP-005).
         session['logged_in'] = True
         session['user_email'] = session.get('otp_email')
         # is_admin is cached in session at login (see SP-020) - same trust model
         # as user_email/logged_in; a flag change takes effect on next login.
         session['is_admin'] = app.auth_service.is_admin(session['user_email'])
-        app.auth_service.clear_otp_from_session(session)
+        session.pop('otp_email', None)
 
         return redirect(url_for('index'))
 
@@ -1026,6 +1039,55 @@ def register_routes(app: Flask):
     # ===================================
     # User Management Page (Admin only)
     # ===================================
+
+    # ===================================
+    # Mobile devices (SP-061)
+    # ===================================
+
+    def _format_key_time(timestamp):
+        """Unix time -> 'YYYY-MM-DD' (UTC), or None if the time is not set."""
+        if timestamp is None:
+            return None
+        return datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime('%Y-%m-%d')
+
+    @app.route('/mobile-devices')
+    def mobile_devices():
+        """
+        GET /mobile-devices -> the logged-in user's API keys (phones logged in
+        through the mobile app), newest first. Only the key's short display
+        prefix is shown, never the full key (the server doesn't even have it).
+        Every logged-in user sees only their OWN keys, admins included.
+        """
+        keys = [
+            {
+                'id': k['id'],
+                'device_name': k['device_name'],
+                'key_prefix': k['key_prefix'],
+                'created': _format_key_time(k['created_at']),
+                'last_used': _format_key_time(k['last_used_at']),
+                'revoked': _format_key_time(k['revoked_at']),
+                'is_revoked': k['revoked_at'] is not None,
+            }
+            for k in app.api_key_service.list_keys(session['user_email'])
+        ]
+        return render_template('mobile_devices.html', keys=keys)
+
+    @app.route('/mobile-devices/<int:key_id>/revoke', methods=['POST'])
+    def revoke_mobile_device(key_id):
+        """
+        POST -> revoke one of the user's keys. The API then refuses it with
+        401 invalid_api_key. A key that doesn't exist and one that belongs to
+        someone else look exactly the same (404), so ids can't be probed.
+        Revoking an already revoked key changes nothing and is not an error.
+        """
+        key = app.api_key_service.get_key(key_id)
+        if key is None or key['owner_email'].lower() != session['user_email'].lower():
+            abort(404)
+
+        if key['revoked_at'] is None:
+            app.api_key_service.revoke(key_id)
+        flash(f"Revoked access for \"{key['device_name']}\".", 'success')
+        return redirect(url_for('mobile_devices'))
 
     @app.route('/users')
     def users():
@@ -1753,6 +1815,8 @@ def register_routes(app: Flask):
     @app.errorhandler(404)
     def not_found_error(error):
         """Handle 404 Not Found errors."""
+        if is_api_request():  # /api/ paths always answer JSON (SP-058)
+            return api_http_error('not_found')
         return render_template('error.html',
                                error_code=404,
                                error_message='Page not found'), 404
@@ -1767,6 +1831,8 @@ def register_routes(app: Flask):
     @app.errorhandler(RequestEntityTooLarge)
     def handle_file_too_large(error):
         """Handle file upload too large errors."""
+        if is_api_request():  # /api/ paths always answer JSON (SP-058)
+            return api_http_error('file_too_large')
         flash('Error: File is too large. Maximum size is 15MB.', 'error')
         if request.path == url_for('upload_statement'):
             return redirect(url_for('upload_statement'))

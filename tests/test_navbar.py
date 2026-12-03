@@ -84,9 +84,9 @@ class TestMobileNavCss:
 
 class TestNavMarkupUnchanged:
 
-    NON_ADMIN = ['Upload', 'Upload Statement', 'History', 'Statistics', 'Contact', 'Log out']
+    NON_ADMIN = ['Upload', 'Upload Statement', 'History', 'Statistics', 'Mobile devices', 'Contact', 'Log out']
     ADMIN = ['Upload', 'Upload Statement', 'History', 'Statistics',
-             'LLM Usage', 'Users', 'Categories', 'Contact', 'Log out']
+             'LLM Usage', 'Users', 'Categories', 'Mobile devices', 'Contact', 'Log out']
 
     def test_non_admin_sees_the_same_tabs_in_the_same_order(self, logged_in_client):
         html = logged_in_client.get('/history').get_data(as_text=True)
