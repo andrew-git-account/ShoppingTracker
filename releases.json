@@ -1,5 +1,15 @@
 [
   {
+    "version": 16,
+    "date": "2026-12-05",
+    "changes": [
+      {
+        "sp": "064",
+        "text": "Large bank statements now upload much faster, and a statement is imported completely or not at all, so an interrupted upload no longer leaves a partial statement in History."
+      }
+    ]
+  },
+  {
     "version": 15,
     "date": "2026-12-04",
     "changes": [
