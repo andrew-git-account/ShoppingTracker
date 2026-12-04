@@ -400,3 +400,107 @@ class TestStatementExtraction:
 
         with pytest.raises(Exception):
             service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+
+class TestStatementChunking:
+    """SP-063: long statements are sent to Claude in several requests."""
+
+    @staticmethod
+    def _tx(description):
+        return {"date": "2026-06-15", "description": description, "amount": 1.0, "currency": "USD"}
+
+    @staticmethod
+    def _long_text(pages=3, lines_per_page=40):
+        # Pages joined by a form feed, like _extract_pdf_text produces.
+        return "\f".join(
+            "\n".join(f"page{p} line{n} " + "x" * 60 for n in range(lines_per_page))
+            for p in range(pages)
+        )
+
+    def test_short_statement_makes_one_request(self, tmp_path, mocker):
+        service, pdf_path = make_service(tmp_path)
+        mocker.patch.object(service, "_extract_pdf_text", return_value="short text")
+        service.client.messages.create.side_effect = [_mock_response({"transactions": [self._tx("A")]})]
+
+        result = service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+        assert service.client.messages.create.call_count == 1
+        assert [t["description"] for t in result] == ["A"]
+
+    def test_long_statement_is_split_and_merged_in_order(self, tmp_path, mocker):
+        service, pdf_path = make_service(tmp_path)
+        mocker.patch.object(service, "_extract_pdf_text", return_value=self._long_text())
+        # Each chunk's reply carries one transaction named after its order.
+        service.client.messages.create.side_effect = lambda **kw: _mock_response(
+            {"transactions": [self._tx(f"call{service.client.messages.create.call_count}")]}
+        )
+
+        result = service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+        calls = service.client.messages.create.call_count
+        assert calls > 1
+        assert [t["description"] for t in result] == [f"call{n}" for n in range(1, calls + 1)]
+
+    def test_each_chunk_is_logged_to_usage_log(self, tmp_path, mocker):
+        logger = MagicMock()
+        service, pdf_path = make_service(tmp_path, usage_logger=logger)
+        mocker.patch.object(service, "_extract_pdf_text", return_value=self._long_text())
+        service.client.messages.create.side_effect = lambda **kw: _mock_response({"transactions": []})
+
+        service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+        assert logger.log_call.call_count == service.client.messages.create.call_count > 1
+
+    def test_one_failing_chunk_fails_the_whole_call(self, tmp_path, mocker):
+        service, pdf_path = make_service(tmp_path)
+        mocker.patch.object(service, "_extract_pdf_text", return_value=self._long_text())
+        bad = MagicMock()
+        bad.content = [MagicMock(text="not json at all")]
+        bad.usage = MagicMock(input_tokens=1, output_tokens=1)
+        service.client.messages.create.side_effect = [
+            _mock_response({"transactions": [self._tx("A")]}), bad,
+        ]
+
+        with pytest.raises(Exception):
+            service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+    def test_max_tokens_gives_clear_message(self, tmp_path, mocker):
+        service, pdf_path = make_service(tmp_path)
+        mocker.patch.object(service, "_extract_pdf_text", return_value="some text")
+        cut_off = _mock_response({"transactions": []})
+        cut_off.stop_reason = "max_tokens"
+        service.client.messages.create.side_effect = [cut_off]
+
+        with pytest.raises(ValueError, match="too long"):
+            service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+    def test_reply_text_is_not_printed_on_parse_failure(self, tmp_path, mocker, capsys):
+        service, pdf_path = make_service(tmp_path)
+        mocker.patch.object(service, "_extract_pdf_text", return_value="some text")
+        secret = "SECRET-MERCHANT-NAME"
+        bad = MagicMock()
+        bad.content = [MagicMock(text='```json\n{"transactions": [{"description": "' + secret + '",\n```')]
+        bad.usage = MagicMock(input_tokens=1, output_tokens=1)
+        service.client.messages.create.side_effect = [bad]
+
+        with pytest.raises(Exception):
+            service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+        assert secret not in capsys.readouterr().out
+
+    def test_split_never_cuts_inside_a_line_and_respects_limit(self):
+        text = self._long_text()
+        chunks = LLMService._split_statement_text(text, max_chars=1000)
+
+        assert len(chunks) > 1
+        assert all(len(c) <= 1000 for c in chunks)
+        original_lines = [l for l in text.replace("\f", "\n").split("\n") if l]
+        rejoined_lines = [l for c in chunks for l in c.split("\n") if l]
+        assert rejoined_lines == original_lines
+
+    def test_split_keeps_small_pages_whole(self):
+        pages = ["a" * 100, "b" * 100, "c" * 100]
+        chunks = LLMService._split_statement_text("\f".join(pages), max_chars=250)
+
+        # a+b fit together (201 chars); c starts a new chunk. No page is cut.
+        assert chunks == ["a" * 100 + "\n" + "b" * 100, "c" * 100]

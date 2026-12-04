@@ -843,3 +843,17 @@ or referenced in automated tests.
 - Revoking an already revoked key changes nothing and shows no error. Another user's key, or an unknown id, behaves as "not found" and changes nothing.
 - Keys are created only by the mobile app's login (BS-056), never on this page. Visitors who are not logged in are redirected to `/login`.
 
+---
+
+## BS-061: Upload a Long Bank Statement
+
+**Scenario:** A user uploads a long statement (hundreds of transaction lines), for example a full-month bank statement.
+
+**Given:** The user is on the "Upload Statement" page (BS-037) and picks a PDF whose text is longer than the AI can answer in one reply.
+**When:** They upload it.
+**Then:**
+- The statement text is cut into pieces of about 6,000 characters (about 40 transactions) - whole pages first, and a page that is too big only between lines, never inside one. Each piece is analyzed in its own call and the transactions from all pieces are combined in the original order into one statement (one History card, BS-038). A short statement still uses a single call.
+- Every call is recorded in the LLM usage log.
+- If any piece fails, the whole upload fails and nothing is saved, so a statement is never half-imported.
+- If the AI's answer for a piece is still cut off, the user sees: "The statement is too long to read in one piece ... split the statement into smaller PDFs" - not a technical JSON error.
+- The text of a statement or of the AI's answer is never written to the application log (only sizes), because it is private financial data.

@@ -25,6 +25,22 @@ from PIL import Image
 from pypdf import PdfReader
 
 
+# Largest piece of statement text sent to Claude in one request (see SP-063).
+# Production showed ~90 transactions already filled the 8192-token reply limit
+# (~93 output tokens each); ~6000 characters of statement text is roughly 40
+# transactions, which leaves a wide safety margin.
+STATEMENT_CHUNK_CHARS = 6000
+
+
+class StatementTooLongError(ValueError):
+    """
+    Claude's reply for a statement chunk was cut off (stop_reason == max_tokens).
+
+    A ValueError on purpose: the statement upload route shows the message of
+    any ValueError to the user, while other errors get a generic message.
+    """
+
+
 class LLMService:
     """
     Service for interacting with Anthropic's Claude API.
@@ -169,13 +185,30 @@ class LLMService:
                 "statement, which isn't supported yet."
             )
 
-        prompt = self._create_statement_extraction_prompt(statement_text, self.valid_categories)
+        # A long statement does not fit in ONE reply (Claude's answer is capped
+        # at max_tokens and would be cut off mid-list - SP-063), so the text is
+        # cut into chunks and each chunk is sent as its own request.
+        chunks = self._split_statement_text(statement_text)
+        print(f"Statement text split into {len(chunks)} chunk(s)")
+
+        # If ANY chunk fails the exception propagates, so the caller saves
+        # nothing - we never end up with a half-imported statement.
+        transactions: List[Dict] = []
+        for chunk in chunks:
+            transactions.extend(self._extract_statement_chunk(chunk, user_email))
+
+        print(f"Successfully parsed statement with {len(transactions)} transactions")
+        return transactions
+
+    def _extract_statement_chunk(self, chunk_text: str, user_email: str) -> List[Dict]:
+        """Send one chunk of statement text to Claude and return its transactions."""
+        prompt = self._create_statement_extraction_prompt(chunk_text, self.valid_categories)
         response = None
 
         try:
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=8192,  # a statement can list far more records than one receipt's items
+                max_tokens=8192,  # a chunk lists far more records than one receipt's items
                 temperature=0.0,
                 messages=[
                     {
@@ -190,14 +223,20 @@ class LLMService:
                 ]
             )
 
+            # "max_tokens" means Claude ran out of room and the reply is cut off.
+            # Say so plainly instead of failing later with a confusing JSON error.
+            if response.stop_reason == "max_tokens":
+                raise StatementTooLongError(
+                    "The statement is too long to read in one piece - Claude's answer was cut off. "
+                    "Please split the statement into smaller PDFs (for example one month each) and upload them separately."
+                )
+
             response_text = response.content[0].text
-            print("Received response from Claude")
-            print(f"Response preview: {response_text[:200]}...")
+            # Statement text is private financial data: log sizes only, never the content.
+            print(f"Received statement response from Claude ({len(response_text)} characters)")
 
             result = self._parse_response(response_text, required_fields=['transactions'])
             self._record_usage(user_email, response.usage, success=True, is_retry=False)
-
-            print(f"Successfully parsed statement with {len(result['transactions'])} transactions")
             return result['transactions']
 
         except anthropic.APIError as e:
@@ -205,9 +244,56 @@ class LLMService:
             self._record_usage(user_email, None, success=False, is_retry=False)
             raise Exception(f"Failed to call Claude API: {e}")
         except Exception as e:
-            print(f"Unexpected error: {e}")
+            print(f"Unexpected error: {type(e).__name__}")
             self._record_usage(user_email, response.usage if response else None, success=False, is_retry=False)
             raise
+
+    @staticmethod
+    def _split_statement_text(text: str, max_chars: int = STATEMENT_CHUNK_CHARS) -> List[str]:
+        """
+        Cut statement text into chunks of at most `max_chars` characters.
+
+        Pages are kept whole where possible (a page break never falls in the
+        middle of a transaction); only a single page bigger than `max_chars`
+        is split, and then only between lines, never inside one.
+
+        Args:
+            text (str): Statement text; pages separated by a form feed ("\\f")
+            max_chars (int): Largest allowed chunk size
+
+        Returns:
+            List[str]: One or more non-empty chunks, in the original order
+        """
+        # Break the text into "pieces" that are each small enough.
+        pieces: List[str] = []
+        for page in text.split("\f"):
+            if len(page) <= max_chars:
+                pieces.append(page)
+                continue
+            current = ""
+            for line in page.split("\n"):
+                # +1 for the newline we add back. A line longer than max_chars
+                # on its own is kept whole (it is still sent, just alone).
+                if current and len(current) + len(line) + 1 > max_chars:
+                    pieces.append(current)
+                    current = line
+                else:
+                    current = f"{current}\n{line}" if current else line
+            pieces.append(current)
+
+        # Pack the pieces into chunks, starting a new chunk when the next piece won't fit.
+        chunks: List[str] = []
+        current = ""
+        for piece in pieces:
+            if current and len(current) + len(piece) + 1 > max_chars:
+                chunks.append(current)
+                current = piece
+            else:
+                current = f"{current}\n{piece}" if current else piece
+        chunks.append(current)
+
+        # Drop chunks with no text at all (e.g. a blank page).
+        return [c for c in chunks if c.strip()]
 
     def _extract_pdf_text(self, pdf_path: str) -> str:
         """
@@ -217,11 +303,12 @@ class LLMService:
             pdf_path (str): Path to the PDF file
 
         Returns:
-            str: Extracted text (empty string if the PDF has no extractable
-                text, e.g. a scanned/image-only PDF)
+            str: Extracted text, pages separated by a form feed ("\\f") so the
+                text can later be split on page boundaries (empty string if
+                the PDF has no extractable text, e.g. a scanned/image-only PDF)
         """
         reader = PdfReader(pdf_path)
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
+        return "\f".join(page.extract_text() or "" for page in reader.pages)
 
     def _attempt_extraction(
         self,
@@ -711,8 +798,8 @@ Return ONLY the JSON, inside a ```json code block."""
             return data
 
         except json.JSONDecodeError as e:
-            print(f"Failed to parse JSON response: {e}")
-            print(f"Response text: {response_text}")
+            # Never log the reply itself: it can hold private financial data (SP-063).
+            print(f"Failed to parse JSON response: {e} (reply was {len(response_text)} characters)")
             raise Exception(f"Invalid JSON response from Claude: {e}")
         except Exception as e:
             print(f"Error parsing response: {e}")
