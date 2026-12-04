@@ -1,5 +1,15 @@
 [
   {
+    "version": 15,
+    "date": "2026-12-04",
+    "changes": [
+      {
+        "sp": "063",
+        "text": "Long bank statements can now be uploaded: they are read in several parts, and if a statement is still too long you get a clear message to split it. Statement contents are no longer written to the server log."
+      }
+    ]
+  },
+  {
     "version": 14,
     "date": "2026-12-04",
     "changes": [
