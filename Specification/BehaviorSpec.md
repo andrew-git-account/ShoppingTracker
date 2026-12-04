@@ -192,7 +192,7 @@ or referenced in automated tests.
 **Then:**
 - A 6-digit login code is generated and emailed to the user. Only a keyed hash of it is stored, on the server; the session cookie holds just the email being verified, never the code (SP-056).
 - A flash message confirms that a code has been sent.
-- The user is redirected to the code-entry page (`/verify`).
+- The user is redirected to the code-entry page (`/verify`), which asks for the 6-digit code: the text says "6-digit" and the input accepts exactly 6 digits (SP-062).
 
 ---
 

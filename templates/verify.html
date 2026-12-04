@@ -5,7 +5,7 @@
 {% block content %}
 <div class="auth-card">
     <h2>Enter your code</h2>
-    <p>A 5-digit code was sent to <strong>{{ email }}</strong>.</p>
+    <p>A 6-digit code was sent to <strong>{{ email }}</strong>.</p>
 
     <form method="POST" action="{{ url_for('verify') }}">
         <div class="form-group">
@@ -15,9 +15,9 @@
                 id="code"
                 name="code"
                 class="search-input"
-                placeholder="12345"
-                maxlength="5"
-                pattern="\d{5}"
+                placeholder="123456"
+                maxlength="6"
+                pattern="\d{6}"
                 inputmode="numeric"
                 required
                 autofocus

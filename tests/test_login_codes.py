@@ -258,3 +258,20 @@ class TestLoginCodeWeb:
         with patch.object(app.auth_service._email_service, 'send') as mock_send:
             app.auth_service.send_otp_email('allowed@example.com', '123456')
         assert 'expires in 10 minutes' in mock_send.call_args[0][2]
+
+
+class TestVerifyFormMatchesCodeLength:
+    """
+    The verify page's input must accept the full 6-digit code. After SP-056 it
+    still said 5 digits (maxlength="5"), so users could never type a valid code.
+    The route tests above POST the code directly and could not catch that.
+    """
+
+    def test_verify_form_accepts_six_digits(self, client, app):
+        with patch.object(app.auth_service, 'send_otp_email'):
+            client.post('/login', data={'email': 'allowed@example.com'})
+        html = client.get('/verify').get_data(as_text=True)
+        assert 'maxlength="6"' in html
+        assert r'pattern="\d{6}"' in html
+        assert '6-digit' in html
+        assert '5-digit' not in html and 'maxlength="5"' not in html
