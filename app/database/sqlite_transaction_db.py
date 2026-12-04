@@ -111,41 +111,64 @@ class SqliteTransactionDatabase:
         Returns:
             str: The unique ID assigned to this transaction
         """
-        transaction_id = str(uuid.uuid4())
+        return self.save_transactions([transaction_data])[0]
+
+    def save_transactions(self, transactions_data: List[Dict]) -> List[str]:
+        """
+        Save several transactions in ONE database transaction (see SP-064).
+
+        All of them are saved or none: if any insert fails, SQLite rolls the
+        whole batch back, so an interrupted statement upload can never leave
+        half of its transactions behind. One connection for the whole batch
+        is also much faster than one per transaction.
+
+        Args:
+            transactions_data (List[Dict]): Transaction information to save
+
+        Returns:
+            List[str]: The unique IDs assigned, in the same order
+        """
         saved_at = datetime.now().isoformat()
-        transaction_data['id'] = transaction_id
-        transaction_data['saved_at'] = saved_at
+        ids: List[str] = []
 
         conn = self._connect()
         try:
+            # `with conn` = one transaction: commit at the end, rollback if an error is raised.
             with conn:
-                category_id = resolve_category_id(conn, transaction_data.get('category', 'Other'))
-                conn.execute(
-                    '''INSERT INTO transactions
-                       (id, date, description, amount, currency, direction, category_id,
-                        source, statement_id, saved_at, user_email, is_deleted, excluded_from_stats)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                    (
-                        transaction_id,
-                        transaction_data.get('date'),
-                        transaction_data.get('description', ''),
-                        transaction_data.get('amount', 0.0),
-                        transaction_data.get('currency', 'USD'),
-                        transaction_data.get('direction', 'debit'),
-                        category_id,
-                        transaction_data.get('source', 'card'),
-                        transaction_data.get('statement_id'),
-                        saved_at,
-                        transaction_data.get('user_email'),
-                        int(bool(transaction_data.get('is_deleted', False))),
-                        int(bool(transaction_data.get('excluded_from_stats', False))),
+                for transaction_data in transactions_data:
+                    transaction_id = str(uuid.uuid4())
+                    transaction_data['id'] = transaction_id
+                    transaction_data['saved_at'] = saved_at
+
+                    category_id = resolve_category_id(conn, transaction_data.get('category', 'Other'))
+                    conn.execute(
+                        '''INSERT INTO transactions
+                           (id, date, description, amount, currency, direction, category_id,
+                            source, statement_id, saved_at, user_email, is_deleted, excluded_from_stats)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        (
+                            transaction_id,
+                            transaction_data.get('date'),
+                            transaction_data.get('description', ''),
+                            transaction_data.get('amount', 0.0),
+                            transaction_data.get('currency', 'USD'),
+                            transaction_data.get('direction', 'debit'),
+                            category_id,
+                            transaction_data.get('source', 'card'),
+                            transaction_data.get('statement_id'),
+                            saved_at,
+                            transaction_data.get('user_email'),
+                            int(bool(transaction_data.get('is_deleted', False))),
+                            int(bool(transaction_data.get('excluded_from_stats', False))),
+                        )
                     )
-                )
+                    ids.append(transaction_id)
         finally:
             conn.close()
 
-        print(f"Saved transaction with ID: {transaction_id}")
-        return transaction_id
+        # One summary line - not one per transaction, a statement can have hundreds.
+        print(f"Saved {len(ids)} transaction(s)")
+        return ids
 
     def get_all_transactions(self, user_email: str) -> List[Dict]:
         """

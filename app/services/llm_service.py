@@ -19,6 +19,9 @@ import anthropic
 import base64
 import io
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 from PIL import Image
@@ -30,6 +33,11 @@ from pypdf import PdfReader
 # (~93 output tokens each); ~6000 characters of statement text is roughly 40
 # transactions, which leaves a wide safety margin.
 STATEMENT_CHUNK_CHARS = 6000
+
+# How many statement chunks are sent to Claude at the same time (see SP-064).
+# 16 chunks one-by-one took ~10 minutes; 4 at a time cuts that to about a
+# quarter while staying well inside normal API rate limits.
+STATEMENT_PARALLEL_REQUESTS = 4
 
 
 class StatementTooLongError(ValueError):
@@ -84,6 +92,7 @@ class LLMService:
         self.model = model
         self.valid_categories = valid_categories or []
         self.usage_logger = usage_logger
+        self._usage_lock = threading.Lock()  # see _record_usage (SP-064)
         self.client = anthropic.Anthropic(api_key=api_key)
 
     def extract_receipt_data(self, image_path: str, user_email: str) -> Tuple[Dict, bool]:
@@ -191,13 +200,34 @@ class LLMService:
         chunks = self._split_statement_text(statement_text)
         print(f"Statement text split into {len(chunks)} chunk(s)")
 
-        # If ANY chunk fails the exception propagates, so the caller saves
-        # nothing - we never end up with a half-imported statement.
+        # The chunks are independent, so they are sent to Claude several at a
+        # time instead of one after another - waiting for Claude is what makes
+        # a big statement slow (SP-064). Nothing is shared between the calls
+        # except the usage log, which _record_usage protects with a lock.
+        #
+        # executor.map returns results in the ORDER OF THE CHUNKS (not in the
+        # order they finish), so the transactions stay in statement order.
+        # If any chunk fails, map() raises that error when we reach its result,
+        # and leaving the `with` block cancels chunks that have not started.
+        # The caller then saves nothing - no half-imported statement.
+        started = time.monotonic()
         transactions: List[Dict] = []
-        for chunk in chunks:
-            transactions.extend(self._extract_statement_chunk(chunk, user_email))
+        workers = min(STATEMENT_PARALLEL_REQUESTS, len(chunks))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            try:
+                for chunk_result in executor.map(
+                    lambda chunk: self._extract_statement_chunk(chunk, user_email), chunks
+                ):
+                    transactions.extend(chunk_result)
+            except BaseException:
+                # Don't start the chunks still waiting in the queue.
+                executor.shutdown(wait=True, cancel_futures=True)
+                raise
 
-        print(f"Successfully parsed statement with {len(transactions)} transactions")
+        print(
+            f"Successfully parsed statement with {len(transactions)} transactions "
+            f"in {time.monotonic() - started:.1f}s"
+        )
         return transactions
 
     def _extract_statement_chunk(self, chunk_text: str, user_email: str) -> List[Dict]:
@@ -392,14 +422,17 @@ class LLMService:
         """Log one API call attempt to the usage log, if a logger was configured."""
         if self.usage_logger is None:
             return
-        self.usage_logger.log_call(
-            user_email=user_email,
-            model=self.model,
-            input_tokens=usage.input_tokens if usage else 0,
-            output_tokens=usage.output_tokens if usage else 0,
-            success=success,
-            is_retry=is_retry,
-        )
+        # Statement chunks run in several threads at once (SP-064); the lock makes
+        # them write to the usage log one at a time.
+        with self._usage_lock:
+            self.usage_logger.log_call(
+                user_email=user_email,
+                model=self.model,
+                input_tokens=usage.input_tokens if usage else 0,
+                output_tokens=usage.output_tokens if usage else 0,
+                success=success,
+                is_retry=is_retry,
+            )
 
     @staticmethod
     def _safe_float(value, default: float = 0.0) -> float:

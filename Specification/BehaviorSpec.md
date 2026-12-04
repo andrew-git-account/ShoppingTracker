@@ -853,7 +853,9 @@ or referenced in automated tests.
 **When:** They upload it.
 **Then:**
 - The statement text is cut into pieces of about 6,000 characters (about 40 transactions) - whole pages first, and a page that is too big only between lines, never inside one. Each piece is analyzed in its own call and the transactions from all pieces are combined in the original order into one statement (one History card, BS-038). A short statement still uses a single call.
+- Up to 4 pieces are analyzed at the same time, so a large statement finishes in a few minutes instead of one long wait; the transactions still come out in the statement's original order.
 - Every call is recorded in the LLM usage log.
-- If any piece fails, the whole upload fails and nothing is saved, so a statement is never half-imported.
+- A statement is imported all-or-nothing: if any piece fails, or saving fails part-way, nothing from that statement is saved, so a statement is never half-imported.
+- Matching the new transactions to the user's receipts reads the receipts once for the whole statement and links exactly what matching one transaction at a time would.
 - If the AI's answer for a piece is still cut off, the user sees: "The statement is too long to read in one piece ... split the statement into smaller PDFs" - not a technical JSON error.
 - The text of a statement or of the AI's answer is never written to the application log (only sizes), because it is private financial data.

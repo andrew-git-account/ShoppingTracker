@@ -1,5 +1,8 @@
 import io
 import json
+import re
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -430,16 +433,44 @@ class TestStatementChunking:
     def test_long_statement_is_split_and_merged_in_order(self, tmp_path, mocker):
         service, pdf_path = make_service(tmp_path)
         mocker.patch.object(service, "_extract_pdf_text", return_value=self._long_text())
-        # Each chunk's reply carries one transaction named after its order.
-        service.client.messages.create.side_effect = lambda **kw: _mock_response(
-            {"transactions": [self._tx(f"call{service.client.messages.create.call_count}")]}
-        )
+        # Chunks run in parallel, so calls can finish in any order. Each reply
+        # is named after the first page marker found in ITS chunk's prompt, so
+        # the result order proves the merge follows the statement, not the calls.
+        def reply_for_chunk(**kwargs):
+            prompt = kwargs["messages"][0]["content"][0]["text"]
+            first_page = re.search(r"page(\d) line0", prompt).group(1)
+            return _mock_response({"transactions": [self._tx(f"page{first_page}")]})
+
+        service.client.messages.create.side_effect = reply_for_chunk
 
         result = service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
 
-        calls = service.client.messages.create.call_count
-        assert calls > 1
-        assert [t["description"] for t in result] == [f"call{n}" for n in range(1, calls + 1)]
+        assert service.client.messages.create.call_count > 1
+        names = [t["description"] for t in result]
+        assert names == sorted(names)  # page0, page1, page2 in statement order
+
+    def test_chunks_are_sent_in_parallel_but_merged_in_order(self, tmp_path, mocker):
+        service, pdf_path = make_service(tmp_path)
+        mocker.patch.object(service, "_extract_pdf_text", return_value=self._long_text(pages=4, lines_per_page=70))
+        barrier = threading.Barrier(2, timeout=5)
+
+        def reply_for_chunk(**kwargs):
+            prompt = kwargs["messages"][0]["content"][0]["text"]
+            page = int(re.search(r"page(\d) line0", prompt).group(1))
+            # The first chunk waits for the second: this only finishes when two
+            # requests are in flight at the same time (a sequential run would
+            # time out on the barrier).
+            if page in (0, 1):
+                barrier.wait()
+            if page == 0:
+                time.sleep(0.2)  # make the first chunk finish LAST
+            return _mock_response({"transactions": [self._tx(f"page{page}")]})
+
+        service.client.messages.create.side_effect = reply_for_chunk
+
+        result = service.extract_statement_transactions(pdf_path, TEST_USER_EMAIL)
+
+        assert [t["description"] for t in result] == ["page0", "page1", "page2", "page3"]
 
     def test_each_chunk_is_logged_to_usage_log(self, tmp_path, mocker):
         logger = MagicMock()

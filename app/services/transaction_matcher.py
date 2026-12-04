@@ -109,7 +109,29 @@ class TransactionMatcher:
         immediately via its own guard.
         """
         receipts = self.receipt_service.get_all_receipts(transaction.user_email)
+        self._match_one_transaction(transaction, receipts)
 
+    def match_transactions(self, transactions: List[Transaction]) -> None:
+        """
+        Match a whole batch of new transactions (one statement upload, SP-064).
+
+        Gives exactly the same links as calling match_transaction for each one
+        in order, but loads the user's receipts ONCE instead of once per
+        transaction - with hundreds of transactions and many receipts that
+        reload was the slowest part of a statement upload.
+
+        The loaded receipt objects are updated in place when one is linked, so
+        a later transaction in the batch sees that receipt as already taken,
+        just as it would after a fresh reload.
+        """
+        by_user = {}
+        for transaction in transactions:
+            if transaction.user_email not in by_user:
+                by_user[transaction.user_email] = self.receipt_service.get_all_receipts(transaction.user_email)
+            self._match_one_transaction(transaction, by_user[transaction.user_email])
+
+    def _match_one_transaction(self, transaction: Transaction, receipts: List[Receipt]) -> None:
+        """Link `transaction` to one of `receipts` if exactly one fits (shared by both entry points)."""
         # Skip if this transaction already has one or more receipts linked to
         # it - automatic matching never adds a receipt on top of an existing
         # link, whether that link is automatic or manual (SP-038).

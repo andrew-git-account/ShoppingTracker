@@ -68,6 +68,25 @@ class TransactionService:
         """
         return self.database.save_transaction(transaction.to_dict())
 
+    def save_transactions(self, transactions: List[Transaction]) -> List[str]:
+        """
+        Save several transactions at once (see SP-064) - all or none.
+
+        With the SQLite database this is a single database transaction, so a
+        failure part-way leaves nothing saved. (The old JSON database has no
+        batch method, so it falls back to saving one by one.)
+
+        Args:
+            transactions (List[Transaction]): The transactions to save
+
+        Returns:
+            List[str]: The IDs assigned, in the same order
+        """
+        dicts = [t.to_dict() for t in transactions]
+        if hasattr(self.database, 'save_transactions'):
+            return self.database.save_transactions(dicts)
+        return [self.database.save_transaction(d) for d in dicts]
+
     def update_transaction(self, transaction_id: str, user_email: str, transaction: Transaction) -> bool:
         """
         Update an existing transaction in place, if owned by user_email.

@@ -346,3 +346,69 @@ class TestDateWindow:
         updated_out = receipt_service.get_receipt_by_id(out_of_window.receipt_id, TEST_USER_EMAIL)
         assert updated_in.linked_transaction_id == transactions[0].transaction_id
         assert updated_out.linked_transaction_id is None
+
+
+class TestBatchMatching:
+    """SP-064: a statement's transactions are matched in one batch."""
+
+    def test_receipts_are_loaded_once_per_statement(
+        self, receipt_service, statement_service, matcher, mock_llm_service, mocker
+    ):
+        spy = mocker.spy(receipt_service, "get_all_receipts")
+        mock_llm_service.extract_statement_transactions.return_value = [
+            {"date": "2026-06-15", "description": f"Shop {n}", "amount": 10.0 + n, "currency": "USD"}
+            for n in range(25)
+        ]
+
+        statement_service.process_statement(make_pdf_file(), TEST_USER_EMAIL, "card")
+
+        # 25 transactions, but the user's receipts are read a single time.
+        assert spy.call_count == 1
+
+    def test_batch_gives_same_links_as_one_by_one(
+        self, receipt_service, statement_service, matcher, mock_llm_service
+    ):
+        # Two receipts with the same shop/date/amount: only ONE transaction may
+        # claim each receipt, and the second transaction must see the first
+        # link even though receipts are loaded only once.
+        for _ in range(2):
+            mock_llm_service.extract_receipt_data.return_value = (
+                receipt_llm_data("Corner Store", "2026-06-15", 12.50), True
+            )
+            receipt_service.process_receipt(make_image_file(), TEST_USER_EMAIL)
+
+        mock_llm_service.extract_statement_transactions.return_value = [
+            {"date": "2026-06-15", "description": "CORNER STORE A", "amount": 12.50, "currency": "USD"},
+            {"date": "2026-06-15", "description": "CORNER STORE B", "amount": 12.50, "currency": "USD"},
+            {"date": "2026-06-15", "description": "CORNER STORE C", "amount": 12.50, "currency": "USD"},
+        ]
+        transactions = statement_service.process_statement(make_pdf_file(), TEST_USER_EMAIL, "card")
+
+        linked = [
+            r.linked_transaction_id
+            for r in receipt_service.get_all_receipts(TEST_USER_EMAIL)
+            if r.linked_transaction_id
+        ]
+        # No transaction id is used twice and every link points at a transaction of this statement.
+        assert len(linked) == len(set(linked))
+        assert set(linked) <= {t.transaction_id for t in transactions}
+
+    def test_match_transactions_same_result_as_match_transaction(
+        self, receipt_service, statement_service, matcher, mock_llm_service
+    ):
+        mock_llm_service.extract_receipt_data.return_value = (
+            receipt_llm_data("Corner Store", "2026-06-15", 12.50), True
+        )
+        receipt, _, _ = receipt_service.process_receipt(make_image_file(), TEST_USER_EMAIL)
+
+        # Save the transaction WITHOUT the matcher, then match it both ways.
+        statement_service.matcher = None
+        mock_llm_service.extract_statement_transactions.return_value = [
+            {"date": "2026-06-15", "description": "CORNER STORE #1", "amount": 12.50, "currency": "USD"},
+        ]
+        transactions = statement_service.process_statement(make_pdf_file(), TEST_USER_EMAIL, "card")
+
+        matcher.match_transactions(transactions)
+
+        updated = receipt_service.get_receipt_by_id(receipt.receipt_id, TEST_USER_EMAIL)
+        assert updated.linked_transaction_id == transactions[0].transaction_id

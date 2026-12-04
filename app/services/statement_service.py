@@ -93,18 +93,22 @@ class StatementService:
         print(f"Saved temporary file: {temp_path}")
 
         try:
+            extraction_started = time.monotonic()
             extracted = self.llm_service.extract_statement_transactions(temp_path, user_email)
+            print(f"Extraction took {time.monotonic() - extraction_started:.1f}s")
 
             # Every transaction from this one upload shares a statement_id,
             # so History (SP-029) can group them into a single expandable
             # card - the same relationship a receipt has to its items.
             statement_id = str(uuid.uuid4())
 
+            # Build every Transaction first, then save them all in ONE database
+            # transaction: if anything fails, none of them are saved (SP-064).
             transactions = []
             for item in extracted:
                 raw_direction = item.get('direction')
                 raw_category = item.get('category', 'Other')
-                transaction = Transaction(
+                transactions.append(Transaction(
                     date=item.get('date'),
                     description=item.get('description', ''),
                     amount=float(item.get('amount') or 0.0),
@@ -114,14 +118,20 @@ class StatementService:
                     source=source,
                     statement_id=statement_id,
                     user_email=user_email
-                )
-                transaction_id = self.transaction_service.save_transaction(transaction)
+                ))
+
+            saving_started = time.monotonic()
+            transaction_ids = self.transaction_service.save_transactions(transactions)
+            for transaction, transaction_id in zip(transactions, transaction_ids):
                 transaction.transaction_id = transaction_id
+            print(f"Saving took {time.monotonic() - saving_started:.1f}s")
 
-                if self.matcher:
-                    self.matcher.match_transaction(transaction)
-
-                transactions.append(transaction)
+            # Matching runs after the save and only adds links to receipts, so a
+            # problem here cannot undo or half-save the statement itself.
+            if self.matcher:
+                matching_started = time.monotonic()
+                self.matcher.match_transactions(transactions)
+                print(f"Matching took {time.monotonic() - matching_started:.1f}s")
 
             print(f"Successfully processed statement: {len(transactions)} transactions")
             return transactions
