@@ -3,6 +3,7 @@
 **Priority**: High
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-061, BehaviorSpec.md#BS-037
+**Deployed**: f0727ea (2026-12-04)
 
 ## Description
 Uploading a long bank statement on the production app fails with "Invalid JSON response from Claude". The statement extraction asks Claude for every transaction in ONE reply, capped at `max_tokens=8192` (about 20,000 characters). A statement with a few hundred lines needs a longer reply, so the reply is cut off in the middle of the transaction list and cannot be parsed. Also, when parsing fails, the whole reply (the user's bank transactions) is printed to the application log. Make long statements work, show a clear error when a reply is still cut off, and stop writing statement contents to the log.

@@ -3,6 +3,7 @@
 **Priority**: High
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-061
+**Deployed**: 3119f4e (2026-12-05)
 
 ## Description
 After SP-063 a long statement is read correctly (16 chunks, 421 transactions in the first production test), but the whole upload took about 10 minutes and the production app stopped during it: gunicorn kills any request running longer than 600 seconds, and Azure's front end drops the browser connection after about 4 minutes. The time goes into (1) sending the chunks to Claude one after another, and (2) saving and matching the transactions one at a time (every transaction reloads ALL of the user's receipts). Also, saving is not all-or-nothing, so a killed upload leaves a half-imported statement in History. Make a large statement finish in a few minutes and never leave a partial import.
