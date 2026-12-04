@@ -3,6 +3,7 @@
 **Priority**: High
 **Status**: Done
 **Fulfils**: BehaviorSpec.md#BS-015
+**Deployed**: 9df87e0 (2026-12-04)
 
 ## Description
 SP-056 changed the login code from 5 to 6 digits, but the code-entry page (`templates/verify.html`) still says "A 5-digit code was sent to ..." and only lets the user type 5 characters (`maxlength="5"`, `pattern="\d{5}"`). A valid 6-digit code can therefore never be entered, and nobody can log in to the web app (found after the release 13 deployment). Make the page match the 6-digit code.
