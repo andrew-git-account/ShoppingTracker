@@ -1,5 +1,15 @@
 [
   {
+    "version": 14,
+    "date": "2026-12-04",
+    "changes": [
+      {
+        "sp": "062",
+        "text": "Fixed a login problem: the code page now asks for the 6-digit code that is emailed to you. Before, it only accepted 5 digits, so logging in was not possible."
+      }
+    ]
+  },
+  {
     "version": 13,
     "date": "2026-12-03",
     "changes": [
