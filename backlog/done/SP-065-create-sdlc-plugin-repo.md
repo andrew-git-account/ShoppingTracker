@@ -1,7 +1,7 @@
 # SP-065: Create the SDLC Plugin Repo
 
 **Priority**: Medium
-**Status**: Open
+**Status**: In Testing
 **Fulfils**: n/a (infrastructure)
 
 ## Description
