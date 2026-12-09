@@ -249,7 +249,7 @@ Critical for compatibility:
 
 ## SDLC — Backlog Management
 
-**Last SP number: 064**
+**Last SP number: 067**
 
 ### Statuses
 
