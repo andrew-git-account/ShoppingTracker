@@ -251,6 +251,16 @@ Critical for compatibility:
 
 **Last SP number: 067**
 
+### Where the SDLC skills live
+
+The skills `create-requirement`, `verify-requirement`, `list` and `done` come from the separate **`sdlc` plugin**
+(repo: https://github.com/andrew-git-account/sdlc-plugin, local copy: `C:\Users\abihun\Projects\sdlc-plugin`),
+so they are invoked as `/sdlc:create-requirement`, `/sdlc:verify-requirement`, `/sdlc:list` and `/sdlc:done`.
+Only `sdlc-implement` and `sdlc-deploy` stay in this project (`.claude/skills/`) because they depend on this app's
+venv, `run_server.py` and Azure setup. To install the plugin on a new machine, run the following (the `claude` CLI
+is bundled with the desktop app, e.g. `%APPDATA%\Claude\claude-code\<version>\<hash>\claude.exe`):
+`claude plugin marketplace add <path-to-sdlc-plugin>` then `claude plugin install sdlc@sdlc-local`.
+
 ### Statuses
 
 | Status | Meaning |
@@ -263,10 +273,10 @@ Critical for compatibility:
 ### Workflow
 1. **Create** — Copy `backlog/TEMPLATE.md` to `backlog/SP-NNN-short-name.md`.
    Increment the "Last SP number" above by 1 and zero-pad to 3 digits.
-2. **Verify** — Run `/sdlc-verify-requirement NNN`. Status changes to **Ready** on pass,
+2. **Verify** — Run `/sdlc:verify-requirement NNN`. Status changes to **Ready** on pass,
    stays **Open** (with feedback) on fail. Fix issues and re-verify.
 3. **Implement** — Work the requirement. Keep each SP atomic (one clear deliverable).
-4. **Complete** — Run `/sdlc-done NNN`. This will:
+4. **Complete** — Run `/sdlc:done NNN`. This will:
    - Check off all acceptance criteria
    - Auto-generate Implementation Notes from the git diff
    - Fill in the `Fulfils:` field linking the SP to `BehaviorSpec.md` and/or `DataSchema.md`

@@ -12,7 +12,7 @@ When invoked with a parameter (e.g. `/sdlc-implement 003`), follow these steps i
 The parameter is the SP number (e.g. `003`). Find the matching file:
 - Look in `backlog/SP-{number}-*.md`
 - If not found, stop and report: "SP-{number} not found in backlog/ — only stories in the backlog can be implemented."
-- If found but status is not `Ready`, stop and report: "SP-{number} has status '{status}' — only Ready stories can be implemented. Run /sdlc-verify-requirement {number} first."
+- If found but status is not `Ready`, stop and report: "SP-{number} has status '{status}' — only Ready stories can be implemented. Run /sdlc:verify-requirement {number} first."
 
 Read the full SP file content.
 
@@ -106,5 +106,5 @@ Status: In Testing
 Implementation complete. Server running at http://127.0.0.1:5001
 Tests: {N} passed
 
-Next step: run /sdlc-done {number} when testing is confirmed.
+Next step: run /sdlc:done {number} when testing is confirmed.
 ```

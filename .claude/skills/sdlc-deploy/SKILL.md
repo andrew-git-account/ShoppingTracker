@@ -265,7 +265,7 @@ the share via `az storage file upload`, overwriting the previous marker:
 
 ### Step 10 — Mark deployed stories
 
-Only after Step 9 succeeds. Every `/sdlc-done` commit's message starts with
+Only after Step 9 succeeds. Every `/sdlc:done` commit's message starts with
 `SP-NNN: Title` (established convention — check `git log --oneline` against
 `backlog/done/`), which makes the shipped stories in this deploy mechanically
 identifiable, no separate tracking needed:
@@ -283,7 +283,7 @@ For each matched `backlog/done/SP-{NNN}-*.md`, add or update a line
 (or after `**Status**:` if the file has no `Fulfils` line). This is separate
 from — and doesn't change — the existing `**Status**: Done`; it answers a
 different question ("is this story's code actually live?"), so it must not
-collide with the `Status` values `sdlc-list` sorts on.
+collide with the `Status` values `/sdlc:list` sorts on.
 
 If any files were updated, stage them together and ask the user once: "Commit
 and push 'Mark SP-{NNN}[, SP-{NNN}...] as deployed (<short-sha>)'? (yes / no)".
